@@ -7,10 +7,14 @@ from urllib.error import HTTPError
 from threading import RLock
 import time
 import base64
+import html
 from itertools import zip_longest
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from recommendation import assess, difficulty
+from semantic import review
+from content_summary import content_summary
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).with_name('.env'))
 app=FastAPI(title='逐步學習 API')
@@ -56,6 +60,8 @@ def normalize_topic(text):
 def topic_match(text,topic):
     text=normalize_topic(text)
     core=re.sub(r'(?:教學|教程|課程|入門|訓練|練習)$','',normalize_topic(topic)).strip() or normalize_topic(topic)
+    if core=='高中英文':
+        return bool(re.search(r'高中英文|高中英語|學測英文|学测英文|分科英文|統測英文|统测英文|high school english',text)) or bool(re.search(r'英文|英語|english',text) and re.search(r'高中|學測|学测|分科|統測|统测|高一|高二|高三',text))
     aliases={
         '運球':['運球','控球','dribbling','dribble','ball handling','ドリブル'],
         '控球':['運球','控球','dribbling','dribble','ball handling','ドリブル'],
@@ -65,6 +71,13 @@ def topic_match(text,topic):
 
 def is_short(title,minutes):
     return minutes<=3 or bool(re.search(r'(?<![a-z])#?shorts?(?![a-z])',title,re.I))
+
+ENGLISH_SKILLS=r'文法|語法|语法|句型|時態|时态|關係詞|关系词|關係代名詞|假設語氣|假设语气|倒裝句|倒装句|分詞構句|分词构句|名詞子句|名词子句|閱讀測驗|阅读测验|作文|寫作|写作|grammar|subjunctive|inversion|participle clauses?|essay writing'
+def english_lesson(title):
+    t=normalize_topic(title)
+    # Specific grammar lessons and textbook chapters are instructional even
+    # when their titles omit the literal word "tutorial".
+    return bool(re.search(ENGLISH_SKILLS,t,re.I) and re.search(r'英文|英語|english|grammar|subjunctive|participle|高中|學測|高考|教學|教程|例句|練習',t,re.I)) or bool(re.search(r'英文|英語|english',t,re.I) and re.search(r'(?:book\s*\d+.*(?:lesson|unit)\s*\d+)|(?:課文|课文).*(?:講解|讲解|教學|精讀|精读)',t,re.I))
 
 def teaching_evidence(title, description=''):
     """Conservative metadata heuristic, not a claim to have watched the video.
@@ -80,6 +93,7 @@ def teaching_evidence(title, description=''):
     action=re.search(r'實作|实作|實操|实操|操作|步驟|步骤|示範|示范|練習|练习|跟練|跟练|課表|课表|菜單|菜单|訓練計[劃划]|训练计划|如何(?:使用|製作|制作|建立|安裝|安装|設定|设置|練|练)|怎[麼么](?:用|做|練|练)|手把手|做出|完成.*專案|完成.*项目|\bhow to\b|step[ -]by[ -]step|hands[ -]on|walkthrough|follow[ -]along|build (?:a|an|your)|やり方|作り方|使い方|実践|実装',t,re.I)
     if re.search(r'新聞|新闻|快訊|快讯|趨勢|趋势|未來|未来|心得|訪談|访谈|座談|座谈|觀點|观点|盤點|盘点|懶人包|懒人包|\bnews\b|\btrends?\b|\bfuture\b|\binterview\b|\breaction\b',t,re.I) and not action:
         return None
+    if english_lesson(t): return '英文文法／讀寫教材'
     if re.search(r'教學|教程|手把手|\btutorials?\b|\bhow to\b|step[ -]by[ -]step|hands[ -]on|walkthrough|やり方|作り方|使い方',t,re.I):
         return '操作教學'
     if action:
@@ -97,16 +111,46 @@ def educational(title,topics=None,description=''):
     return teaching_evidence(title,description) is not None
 
 def teaching_query(query, language):
-    hint='やり方' if language=='日文' else 'tutorial' if language=='英文' else '教學' if re.search(r'[\u4e00-\u9fff]',query) else 'tutorial'
+    # A Chinese curriculum name should keep Chinese teaching vocabulary even
+    # when the preferred spoken language is English.
+    curriculum=bool(re.search(r'高中英文|學測英文|学测英文',query))
+    hint='教學' if curriculum else 'やり方' if language=='日文' else 'tutorial' if language=='英文' else '教學' if re.search(r'[\u4e00-\u9fff]',query) else 'tutorial'
     # Preserve topic terms and attach the teaching intent to every OR branch.
     return '|'.join(part.strip()+' '+hint for part in query.split('|') if part.strip())
 
+def advanced_teaching_query(query,language):
+    branches=[]
+    for part in query.split('|'):
+        part=part.strip()
+        if not part: continue
+        if re.search(r'高中英文|學測英文|学测英文',part):
+            branches.extend([part+' 進階文法 教學',part+' 作文 高分句型 教學',part+' 倒裝句 教學'])
+        elif re.search(r'英文|英語|英语|\benglish\b',part,re.I):
+            hint='進階文法 寫作 教學' if re.search(r'[\u4e00-\u9fff]',part) else 'advanced grammar writing lesson'
+            branches.append(part+' '+hint)
+        else:
+            base=teaching_query(part,language)
+            hint='上級' if language=='日文' else '進階' if re.search(r'[\u4e00-\u9fff]',part) else 'advanced'
+            branches.append(base+' '+hint)
+    return '|'.join(branches)
+
 def classify(title,description):
-    # Descriptions often advertise unrelated advanced courses; classify the title only.
-    t=title.lower()
-    if re.search(r'advanced|底層|進階|architecture|proof|證明',t): return 3
-    if re.search(r'beginner|入門|零基礎|初學|basic|introduction|新手|初心者',t): return 1
-    return 2
+    return difficulty(title,description)[0]
+
+def description_summary(description):
+    """Extract a short overview and chapter labels; no transcript/AI claims."""
+    lines=[html.unescape(re.sub(r'https?://\S+','',line)).strip() for line in description.splitlines()]
+    overview=[]; chapters=[]
+    for line in lines:
+        if not line: continue
+        chapter=re.match(r'^(\d{1,2}:\d{2}(?::\d{2})?)\s*[-–—:：]?\s*(.+)',line)
+        if chapter:
+            chapters.append({'time':chapter[1],'title':chapter[2][:140]})
+            continue
+        if re.search(r'訂閱|订阅|按讚|点赞|優惠|优惠|折扣|購買|购买|贊助|赞助|合作邀約|合作邀约|追蹤|追踪|subscribe|affiliate|sponsor|discount|instagram|facebook|line@',line,re.I): continue
+        if line.startswith(('#','@')) or len(line)<10: continue
+        if len(overview)<3: overview.append(line[:240])
+    return {'source':'YouTube 影片簡介','overview':'\n'.join(overview)[:600], 'chapters':chapters[:8]}
 
 API_LOCK=RLock()
 def yt(endpoint,**params):
@@ -134,7 +178,7 @@ def yt(endpoint,**params):
             c.execute('DELETE FROM video_cache WHERE created<?',(time.time()-21600,))
         return data
 @app.get('/api/videos')
-def videos(q:str='',topic:str='全部',level:int=0,minutes:int=240,language:str='不限',page:str='',batch_size:int=50):
+def videos(q:str='',topic:str='全部',level:int=0,minutes:int=240,language:str='不限',page:str='',batch_size:int=50,retrieval_level:int=0):
     key=os.getenv('YOUTUBE_API_KEY','').strip()
     if not key:
         items=[dict(id=i,title=t,channel=c,topic=n,level=l,minutes=d,thumbnail=f'https://i.ytimg.com/vi/{i}/hqdefault.jpg',reason='示範技能課程 · 難度為預設分類',views=None) for i,t,c,n,l,d in DEMO if educational(t) and not is_short(t,d) and (topic=='全部' or n==topic) and (not q or topic_match(t,q)) and (not level or l==level) and d<=minutes and language in ('不限','英文')]
@@ -162,7 +206,7 @@ def videos(q:str='',topic:str='全部',level:int=0,minutes:int=240,language:str=
         per_topic=max(1,50//max(1,len(active)))
         for t,token in active:
             try:
-                result=videos(topic=t,level=level,minutes=minutes,language=language,page=token,batch_size=per_topic)
+                result=videos(topic=t,level=level,minutes=minutes,language=language,page=token,batch_size=per_topic,retrieval_level=retrieval_level)
                 groups.append(result['items'])
                 if result['next']: pending[t]=result['next']
             except HTTPException as e:
@@ -175,22 +219,40 @@ def videos(q:str='',topic:str='全部',level:int=0,minutes:int=240,language:str=
                     seen.add(item['id']); mixed.append(item)
         next_page=base64.urlsafe_b64encode(json.dumps({'topics':selected,'pages':pending},ensure_ascii=False).encode()).decode() if pending else None
         return {'items':mixed,'next':next_page,'mode':'live','warning':'；'.join(warnings)}
-    query=teaching_query(q.strip() or '|'.join(selected),language)
+    raw_query=q.strip() or '|'.join(selected)
+    query=advanced_teaching_query(raw_query,language) if retrieval_level==3 else teaching_query(raw_query,language)
     params=dict(part='snippet',type='video',q=query,maxResults=max(1,min(50,batch_size)),videoEmbeddable='true',videoSyndicated='true')
     if page: params['pageToken']=page
     if language!='不限': params['relevanceLanguage']={'中文':'zh-Hant','英文':'en','日文':'ja'}.get(language,'en')
     search=yt('search',**params); ids=[v['id']['videoId'] for v in search.get('items',[])]
     details=yt('videos',part='snippet,contentDetails,statistics,status',id=','.join(ids)) if ids else {'items':[]}
-    items=[]
+    candidates=[]
     for v in details.get('items',[]):
-        s=v['snippet']; matched=[t for t in selected if topic_match(s['title'],t)]
-        evidence=teaching_evidence(s['title'],s.get('description',''))
-        if not evidence: continue
-        if not q and not matched: continue
-        if q:
-            words=re.findall(r'[a-zA-Z0-9]+|[\u4e00-\u9fff]+',q.lower())
-            if not words or not all(topic_match(s['title'],w) for w in words): continue
-        d=duration(v['contentDetails']['duration']); l=classify(s['title'],s.get('description',''))
-        if is_short(s['title'],d) or d>minutes or (level and l!=level) or not v.get('status',{}).get('embeddable',False): continue
-        items.append(dict(id=v['id'],title=s['title'],channel=s['channelTitle'],topic=matched[0] if matched else q,level=l,minutes=d,thumbnail=s['thumbnails'].get('high',s['thumbnails']['default'])['url'],reason='依標題／簡介判斷：'+evidence+' · 主題「'+(q or matched[0])+'」 · 難度為估計',views=v.get('statistics',{}).get('viewCount')))
-    return {'items':items,'next':search.get('nextPageToken'),'mode':'live'}
+        s=v['snippet']; d=duration(v['contentDetails']['duration'])
+        if is_short(s['title'],d) or d>minutes or not v.get('status',{}).get('embeddable',False): continue
+        candidates.append({'id':v['id'],'title':s['title'],'description':s.get('description','')[:1000]})
+    semantic,analysis_mode=review(candidates,raw_query,db) if candidates else ({},'disabled')
+    metadata={v['id']:v for v in details.get('items',[])}
+    items=[]
+    for candidate in candidates:
+        v=metadata[candidate['id']]; s=v['snippet']
+        evaluation=assess(s['title'],s.get('description',''),raw_query,topic_match,teaching_evidence)
+        if v['id'] in semantic: evaluation.update(semantic[v['id']])
+        if evaluation['relevance']<70 or evaluation['teaching']<65: continue
+        l=evaluation['level'] if evaluation['confidence']!='low' else 0
+        if level and l!=level: continue
+        matched=[t for t in selected if topic_match(s['title'],t)]
+        subject=matched[0] if matched else (q or topic)
+        items.append(dict(id=v['id'],title=s['title'],channel=s['channelTitle'],topic=subject,level=l,minutes=duration(v['contentDetails']['duration']),thumbnail=s['thumbnails'].get('high',s['thumbnails']['default'])['url'],reason='依標題／簡介評估：'+(evaluation['evidence'] or '教學內容')+' · '+evaluation['level_reason'],assessment=evaluation,views=v.get('statistics',{}).get('viewCount')))
+    items.sort(key=lambda item:(item['assessment']['relevance'],item['assessment']['teaching']),reverse=True)
+    return {'items':items,'next':search.get('nextPageToken'),'mode':'live','analysis_mode':analysis_mode}
+
+@app.get('/api/videos/{video_id}/summary')
+def video_summary(video_id:str):
+    if not re.fullmatch(r'[A-Za-z0-9_-]{11}',video_id): raise HTTPException(400,'影片識別碼無效。')
+    return content_summary(video_id,db)
+
+@app.post('/api/videos/{video_id}/summary')
+def generate_video_summary(video_id:str):
+    if not re.fullmatch(r'[A-Za-z0-9_-]{11}',video_id): raise HTTPException(400,'影片識別碼無效。')
+    return content_summary(video_id,db,generate=True)
