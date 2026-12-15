@@ -1,4 +1,4 @@
-import React,{useEffect,useState,useRef} from 'react';import{createRoot}from'react-dom/client';import{Home,Route,ChartNoAxesCombined,History,Bookmark,Settings,Menu,Moon,Sun,Search,Plus,UserCircle,Check,ChevronLeft,NotebookPen}from'lucide-react';import './style.css';import NotesEditor from './NotesEditor.jsx';import VideoSummary from './VideoSummary.jsx';
+import React,{useEffect,useLayoutEffect,useState,useRef} from 'react';import{createRoot}from'react-dom/client';import{Home,Route,ChartNoAxesCombined,History,Bookmark,Settings,Menu,Moon,Sun,Search,Plus,UserCircle,Check,ChevronLeft,NotebookPen}from'lucide-react';import './style.css';import NotesEditor from './NotesEditor.jsx';import VideoSummary from './VideoSummary.jsx';
 function mixTopics(videos,topics){
  const groups=topics.map(t=>videos.filter(v=>v.topic===t));
  const other=videos.filter(v=>!topics.includes(v.topic));
@@ -9,6 +9,9 @@ function mixTopics(videos,topics){
 const matchesLevel=(video,selected)=>selected===0||(selected===-1?!video.level:video.level===selected);
 const names=['全部難度','基礎入門','中階應用','進階原理'];const tabs=[['首頁',Home],['學習路徑',Route],['學習進度',ChartNoAxesCombined],['觀看紀錄',History],['我的收藏',Bookmark],['我的筆記',NotebookPen]];
 function App(){const [p,P]=useState(null),[nav,N]=useState('首頁'),[topic,T]=useState('全部'),[level,L]=useState(0),[input,I]=useState(''),[q,Q]=useState(''),[list,V]=useState([]),[next,X]=useState(null),[mode,B]=useState(''),[error,E]=useState(''),[notice,Notice]=useState(''),[busy,U]=useState(false),[play,Y]=useState(null),[menu,M]=useState(true),[add,A]=useState(''),[sort,S]=useState('個人化推薦'),[noteSearch,NoteSearch]=useState('');const profileRef=useRef(null),sentinel=useRef(null),seq=useRef(0),loading=useRef(false),saveQueue=useRef(Promise.resolve());
+useLayoutEffect(()=>{
+ if(play)window.scrollTo({top:0,left:0,behavior:'instant'});
+},[play?.id]);
 useEffect(()=>{fetch('/api/profile').then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{const n={notes:{},...data};profileRef.current=n;P(n)}).catch(()=>E('無法連接後端，請確認 FastAPI 已啟動。'))},[]);
 function update(patch){
  const n={...(profileRef.current||p),...patch};profileRef.current=n;P(n);

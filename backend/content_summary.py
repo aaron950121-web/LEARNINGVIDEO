@@ -48,7 +48,15 @@ def _content_summary(video_id,db,generate=False):
         result={'status':'complete','source':'AI 影片內容分析','overview':data['overview'][:2000],'points':[p[:500] for p in data['points']],'takeaway':data['takeaway'][:1000]}
     except HTTPException: raise
     except HTTPError as error:
-        raise HTTPException(429 if error.code==429 else 502,'影片分析暫時失敗，請檢查 AI 模型、權限或額度後重試。') from None
+        if error.code in (500,502,503,504):
+            raise HTTPException(503,'AI 影片分析服務目前忙碌或暫時異常，請稍後再試。') from None
+        if error.code==429:
+            raise HTTPException(429,'AI 請求頻率或 Token 額度達到限制，請稍後重試；長影片可能需要減少分析內容。') from None
+        if error.code in (401,403):
+            raise HTTPException(502,'AI 金鑰或模型存取權限有問題，請檢查後端設定。') from None
+        if error.code==404:
+            raise HTTPException(502,'目前設定的 AI 模型無法使用，請確認模型名稱與帳號資格。') from None
+        raise HTTPException(502,'AI 無法接受這次影片分析請求，請確認影片可公開存取及模型支援情況。') from None
     except Exception:
         raise HTTPException(502,'無法取得可靠的影片內容摘要，請稍後重試。') from None
     with db() as c:
