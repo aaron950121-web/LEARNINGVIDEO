@@ -29,7 +29,7 @@ def db():
             yield c
     finally:
         c.close()
-DEFAULT={'interests':[{'name':'人工智慧','level':1},{'name':'英文','level':2},{'name':'程式設計','level':1},{'name':'投資理財','level':2}], 'minutes':240,'language':'不限','dark':False,'reason':True,'saved':[],'history':[],'done':[],'feedback':{},'notes':{}}
+DEFAULT={'interests':[{'name':'人工智慧','level':1},{'name':'英文','level':2},{'name':'程式設計','level':1},{'name':'投資理財','level':2}], 'minutes':240,'language':'不限','dark':False,'reason':True,'saved':[],'history':[],'done':[],'feedback':{},'notes':{},'ratings':{},'watchProgress':{}}
 @app.get('/api/profile')
 def profile():
     with db() as c:

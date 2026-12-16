@@ -58,3 +58,8 @@ LV.3 加入高階、深入及部分複雜技能關鍵字判定。按 LV.3 時會
 影片頁不再將 YouTube 簡介當作摘要，也忽略舊收藏裡的簡介摘要。GET summary 僅讀取內容摘要快取與設定狀態，按「產生內容摘要」才以 POST 送出公開影片 URL 給 Gemini 分析實際影音，整理影片在講什麼、重點及可學會的內容。摘要獨立快取七天，失敗不會改用簡介推測。
 需在後端 .env 設定 GEMINI_API_KEY 與支援 YouTube 影片輸入及 generateContent API 的 GEMINI_VIDEO_MODEL（空白時沿用 GEMINI_MODEL），重啟後生效。與 YouTube 搜尋配額分開，實際費用與限制依模型服務設定。未設定時顯示尚未啟用，不會虛構摘要。網路分析目前需有效模型憑證才能驗證；AI 可能出錯，應核對原影片。
 參考：https://aistudio.google.com/docs/video-understanding#youtube
+
+
+## 播放進度與星級評分
+影片頁透過 YouTube IFrame Player API 取得實際播放位置，顯示可拖曳的進度條與時間。播放時每十秒、暫停及離開影片時將進度寫入使用者 watchProgress；本機瀏覽器同步暫存進度，重開影片接續較新的記錄。列表顯示已記錄位置百分比；跳轉也會改變此數值，因此百分比不代表實際完整看過的比例，不會自動標記完成。播放器仍需連網，進度功能不呼叫 YouTube 搜尋 API。
+原「難度回饋」改為1～5星的教學滿意度評分，儲存在 ratings，支援修改與清除。舊 feedback 記錄保留，不自動換算成星數。星級目前不調整推薦分數或難度標籤。
